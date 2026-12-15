@@ -1,0 +1,140 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no">
+<title>BEAT RUNNER - Prototype</title>
+<style>
+:root{color-scheme:dark;--cyan:#5df4ff;--pink:#ff4fbd;--bg:#090d1c}
+*{box-sizing:border-box}body{margin:0;background:radial-gradient(ellipse at 50% 0%,#18234a 0%,#090d1c 62%);font-family:system-ui,sans-serif;color:#fff;min-height:100vh;display:flex;justify-content:center}
+main{width:min(100%,1000px);padding:16px;display:flex;flex-direction:column;gap:12px}
+header{display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap}
+h1{font-size:clamp(22px,4vw,34px);margin:0;letter-spacing:.12em;text-shadow:0 0 16px #5df4ff88}
+.pill{border:1px solid #5df4ff66;border-radius:99px;padding:6px 11px;color:var(--cyan);font-size:12px}
+#stage{position:relative;border:1px solid #5df4ff66;border-radius:18px;overflow:hidden;box-shadow:0 0 35px #00d9ff1c;background:#080d20;touch-action:manipulation}
+canvas{display:block;width:100%;height:auto;aspect-ratio:16/9}
+#overlay{position:absolute;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;text-align:center;background:#050918b8;padding:20px}
+#overlay h2{font-size:clamp(24px,5vw,42px);margin:0 0 8px;color:var(--cyan);text-shadow:0 0 20px #00dfff}
+#overlay p{margin:4px 0 18px;color:#d8e8ff}
+button,.filelabel{background:linear-gradient(135deg,#14cce8,#8b5cff);border:0;border-radius:12px;padding:12px 18px;color:#06101c;font-weight:800;font-size:15px;cursor:pointer}
+button.secondary{background:#1a2542;color:#eaf8ff;border:1px solid #4c638e}
+.controls{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+.panel{background:#10182e;border:1px solid #26395f;border-radius:14px;padding:12px}
+.row{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
+label{font-size:13px;color:#bfd0ee}
+input[type=number]{width:76px;background:#080e20;border:1px solid #42577d;border-radius:8px;color:white;padding:8px}
+input[type=file]{display:none}
+input[type=range]{accent-color:#5df4ff;max-width:180px}
+.stats{display:flex;gap:18px;flex-wrap:wrap;font-weight:700}
+.stats span{color:var(--cyan)}
+.hint{font-size:12px;color:#a9bad8;line-height:1.6}
+.actionrow{display:flex;gap:10px}
+.actionrow button{flex:1;min-height:58px;font-size:18px;touch-action:manipulation}
+@media(max-width:620px){main{padding:10px}.controls{grid-template-columns:1fr}.stats{gap:12px}canvas{aspect-ratio:4/3}.actionrow button{min-height:64px}}
+</style>
+</head>
+<body>
+<main>
+<header><h1>BEAT RUNNER</h1><div class="pill">2D RHYTHM ACTION · PROTOTYPE</div></header>
+<div id="stage">
+<canvas id="game" width="960" height="540" aria-label="ゲーム画面"></canvas>
+<div id="overlay"><h2>BEAT RUNNER</h2><p>ビートに合わせて障害物を避けろ！</p><button id="start">PLAY</button><p class="hint">PC：Space / ↑ でジャンプ、↓ でスライド<br>スマホ：左ボタンでジャンプ、右ボタンでスライド</p></div>
+</div>
+<div class="panel stats">
+<div>SCORE <span id="score">0</span></div><div>COMBO <span id="combo">0</span></div><div>BEST <span id="best">0</span></div><div>BEAT <span id="beat">—</span></div>
+</div>
+<div class="controls">
+<section class="panel">
+<div class="row" style="justify-content:space-between"><strong>🎵 MUSIC & BEAT</strong><label class="filelabel" for="music">音楽を選ぶ</label><input id="music" type="file" accept="audio/*"></div>
+<div class="row" style="margin-top:10px"><label for="bpm">BPM</label><input id="bpm" type="number" min="60" max="220" value="120"><label for="offset">開始ずれ(ms)</label><input id="offset" type="number" value="0" step="50"></div>
+<div class="row" style="margin-top:10px"><button id="musicToggle" class="secondary">音楽を再生</button><label>音量 <input id="volume" type="range" min="0" max="1" step=".05" value=".65"></label></div>
+<p class="hint" id="trackName">音楽未選択：内蔵の仮ビートで動作します。自分の端末内の音楽ファイルを選べます。</p>
+</section>
+<section class="panel">
+<strong>⚙️ GAME</strong>
+<div class="row" style="margin-top:10px"><button id="pause" class="secondary">一時停止</button><button id="retry" class="secondary">リトライ</button></div>
+<p class="hint">障害物は設定BPMの拍に合わせて出現します。曲の解析ではなく、BPMを基準にした同期方式です。譜面・自動音声解析は次の開発段階で追加できます。</p>
+</section>
+</div>
+<div class="actionrow"><button id="jump">JUMP</button><button id="slide" class="secondary">SLIDE</button></div>
+<p class="hint">操作：ジャンプで低い障害物を飛び越え、スライドで高い障害物の下をくぐろう。障害物を避けるとコンボが増えます。</p>
+</main>
+<audio id="audio" preload="auto"></audio>
+<script>
+(()=>{
+const c=document.getElementById('game'),ctx=c.getContext('2d');
+const $=id=>document.getElementById(id);
+const W=960,H=540,ground=438;
+let state='ready',last=0,elapsed=0,score=0,combo=0,best=+(localStorage.getItem('brBest')||0);
+let player={x:145,y:ground-62,w:42,h:62,vy:0,onGround:true,slide:0};
+let obstacles=[],particles=[],lastBeat=-1,spawnBeat=2,beatPulse=0,trackStartedAt=0;
+let audio=$('audio'),audioURL=null,usingTrack=false,virtualTime=0;
+$('best').textContent=best;
+function bpm(){return Math.max(60,Math.min(220,+$('bpm').value||120))}
+function beatDuration(){return 60/bpm()}
+function currentTime(){return usingTrack&&!audio.paused?audio.currentTime:virtualTime}
+function reset(){state='playing';elapsed=0;score=0;combo=0;obstacles=[];particles=[];lastBeat=-1;spawnBeat=2;player.y=ground-player.h;player.vy=0;player.onGround=true;player.slide=0;virtualTime=0;audio.pause();if(usingTrack){audio.currentTime=0;audio.volume=+$('volume').value;audio.play().catch(()=>{});} $('overlay').style.display='none';$('score').textContent=0;$('combo').textContent=0}
+function end(){state='over';audio.pause();best=Math.max(best,score);localStorage.setItem('brBest',best);$('best').textContent=best;$('overlay').style.display='flex';$('overlay').querySelector('h2').textContent='GAME OVER';$('overlay').querySelector('p').textContent=`SCORE ${score}　/　BEST ${best}`;$('start').textContent='もう一度PLAY'}
+function jump(){if(state!=='playing')return;if(player.onGround){player.vy=-690;player.onGround=false;burst(player.x+20,player.y+player.h,'#5df4ff',8)}}
+function slide(){if(state!=='playing')return;player.slide=.55}
+function burst(x,y,color,n){for(let i=0;i<n;i++)particles.push({x,y,vx:(Math.random()-.5)*260,vy:(Math.random()-.7)*220,life:.45,color})}
+function spawn(){let type=Math.random()<.55?'low':'high';let h=type==='low'?40:28;let y=type==='low'?ground-h:ground-100;obstacles.push({x:W+30,y,w:type==='low'?36:62,h,type,passed:false})}
+function drawBackground(t){
+ctx.fillStyle='#080d20';ctx.fillRect(0,0,W,H);
+for(let i=0;i<70;i++){let x=(i*173-(t*24)%W+W)%W,y=(i*71)%330;ctx.fillStyle=`rgba(133,190,255,${.18+(i%4)*.1})`;ctx.fillRect(x,y,2,2)}
+let pulse=beatPulse;ctx.strokeStyle=`rgba(35,215,255,${.15+pulse*.35})`;ctx.lineWidth=2;
+for(let i=0;i<12;i++){let x=(i*100-(t*190)%100);ctx.beginPath();ctx.moveTo(x,0);ctx.lineTo(x,ground);ctx.stroke()}
+ctx.fillStyle='#111c3a';ctx.fillRect(0,ground,W,H-ground);
+ctx.strokeStyle='#5df4ff';ctx.lineWidth=3;ctx.shadowBlur=16;ctx.shadowColor='#5df4ff';ctx.beginPath();ctx.moveTo(0,ground);ctx.lineTo(W,ground);ctx.stroke();ctx.shadowBlur=0;
+for(let i=0;i<20;i++){let x=(i*70-(t*360)%70);ctx.fillStyle='#23365c';ctx.fillRect(x,ground+35,35,5)}
+}
+function drawPlayer(){
+let sliding=player.slide>0,h=sliding?30:player.h,y=sliding?ground-h:player.y;
+ctx.save();ctx.shadowBlur=22;ctx.shadowColor='#5df4ff';ctx.fillStyle='#5df4ff';
+ctx.beginPath();ctx.roundRect(player.x,y,player.w,h,10);ctx.fill();
+ctx.fillStyle='#10213a';ctx.fillRect(player.x+26,y+12,8,7);
+ctx.fillStyle='#fff';ctx.fillRect(player.x+29,y+13,3,3);
+ctx.restore();
+}
+function drawObstacle(o){
+ctx.save();ctx.shadowBlur=20;ctx.shadowColor=o.type==='low'?'#ff4fbd':'#ffb84f';ctx.fillStyle=o.type==='low'?'#ff4fbd':'#ffb84f';
+ctx.beginPath();ctx.roundRect(o.x,o.y,o.w,o.h,7);ctx.fill();ctx.restore();
+ctx.strokeStyle='#fff';ctx.globalAlpha=.5;ctx.strokeRect(o.x+5,o.y+5,o.w-10,o.h-10);ctx.globalAlpha=1;
+}
+function frame(ts){
+if(!last)last=ts;let dt=Math.min(.035,(ts-last)/1000);last=ts;
+if(state==='playing'){
+ if(usingTrack){if(!audio.paused)virtualTime=audio.currentTime;else virtualTime+=dt}else virtualTime+=dt;
+ elapsed+=dt;player.vy+=1750*dt;player.y+=player.vy*dt;
+ if(player.y>=ground-player.h){player.y=ground-player.h;player.vy=0;player.onGround=true}
+ if(player.slide>0)player.slide=Math.max(0,player.slide-dt);
+ let beat=Math.floor((currentTime()+((+$('offset').value||0)/1000))/beatDuration());
+ if(beat!==lastBeat){lastBeat=beat;beatPulse=1;$('beat').textContent=beat+1;if(beat>=spawnBeat){spawn();spawnBeat+=2+(Math.random()<.25?1:0)}}
+ obstacles.forEach(o=>{o.x-=390*dt;if(!o.passed&&o.x+o.w<player.x){o.passed=true;score+=10;combo++;$('score').textContent=score;$('combo').textContent=combo}});
+ for(let o of obstacles){let ph=player.slide>0?{x:player.x,y:ground-30,w:player.w,h:30}:{x:player.x,y:player.y,w:player.w,h:player.h};
+ if(o.x<ph.x+ph.w-6&&o.x+o.w>ph.x+6&&o.y<ph.y+ph.h-5&&o.y+o.h>ph.y+5){burst(player.x+20,player.y+20,'#ff4fbd',18);end();break}}
+ obstacles=obstacles.filter(o=>o.x+o.w>-20);
+ score+=0; 
+}
+beatPulse=Math.max(0,beatPulse-dt*2.8);
+particles=particles.filter(p=>p.life>0);particles.forEach(p=>{p.x+=p.vx*dt;p.y+=p.vy*dt;p.life-=dt});
+drawBackground(elapsed);obstacles.forEach(drawObstacle);drawPlayer();
+particles.forEach(p=>{ctx.globalAlpha=Math.max(0,p.life*2);ctx.fillStyle=p.color;ctx.fillRect(p.x,p.y,4,4);ctx.globalAlpha=1});
+if(state==='ready'){ctx.fillStyle='#d8e8ff';ctx.font='22px system-ui';ctx.fillText('READY?',W/2-42,120)}
+requestAnimationFrame(frame)
+}
+function startFromButton(e){if(e){e.preventDefault();e.stopPropagation()} if(state==='paused'){state='playing';$('overlay').style.display='none';if(usingTrack)audio.play().catch(()=>{});return} reset();}
+$('start').addEventListener('click',startFromButton);
+$('start').addEventListener('pointerup',e=>{if(e.pointerType==='touch')startFromButton(e)});
+$('retry').onclick=()=>reset();
+$('pause').onclick=()=>{if(state==='playing'){state='paused';audio.pause();$('overlay').style.display='flex';$('overlay').querySelector('h2').textContent='PAUSED';$('overlay').querySelector('p').textContent='準備ができたら再開';$('start').textContent='再開'}else if(state==='paused'){state='playing';$('overlay').style.display='none';if(usingTrack)audio.play().catch(()=>{})}};
+$('jump').onpointerdown=e=>{e.preventDefault();jump()};$('slide').onpointerdown=e=>{e.preventDefault();slide()};
+window.addEventListener('keydown',e=>{if(['Space','ArrowUp','ArrowDown'].includes(e.code))e.preventDefault();if(e.code==='Space'||e.code==='ArrowUp')jump();if(e.code==='ArrowDown')slide();if(e.code==='Escape')$('pause').click()});
+$('music').onchange=e=>{let f=e.target.files[0];if(!f)return;if(audioURL)URL.revokeObjectURL(audioURL);audioURL=URL.createObjectURL(f);audio.src=audioURL;usingTrack=true;$('trackName').textContent='選択中：'+f.name+'（この端末内で再生）';$('musicToggle').textContent='音楽を再生'};
+$('musicToggle').onclick=()=>{if(!audio.src){usingTrack=false;return}usingTrack=true;if(audio.paused){audio.volume=+$('volume').value;audio.play().catch(()=>{});$('musicToggle').textContent='音楽を停止'}else{audio.pause();$('musicToggle').textContent='音楽を再生'}};
+$('volume').oninput=()=>audio.volume=+$('volume').value;
+requestAnimationFrame(frame); document.documentElement.dataset.gameScript='loaded';
+})();
+</script>
+</body>
+</html>
